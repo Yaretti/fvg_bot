@@ -1,0 +1,50 @@
+name: FVG signals (live, автоматично)
+# Працює на серверах GitHub — ваш комп'ютер, браузер і сам GitHub відкривати не потрібно.
+# Щогодини ставиться в чергу новий запуск; поточний працює ~5г55хв, наступний стартує одразу
+# після нього (concurrency), тож моніторинг майже безперервний.
+on:
+  schedule:
+    - cron: "7 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: fvg-live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      DRY_RUN: "false"
+      DB_PATH: state/fvg_bot.sqlite3
+      LOG_FILE: ""
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Розпакувати fvg-bot.zip (якщо архів лежить у корені репозиторію)
+        run: '[ -f fvg-bot.zip ] && unzip -q -o fvg-bot.zip || true'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Відновити стан (база сигналів, торкнуті зони, id повідомлень)
+        uses: actions/cache/restore@v4
+        with:
+          path: fvg_bot_project/state
+          key: fvg-state-${{ github.run_id }}
+          restore-keys: fvg-state-
+      - name: Залежності
+        working-directory: fvg_bot_project
+        run: |
+          mkdir -p state
+          pip install -r requirements.txt
+      - name: Моніторинг і відправка сигналів у Telegram
+        working-directory: fvg_bot_project
+        run: python -m fvg_bot --live --duration 21300
+      - name: Зберегти стан
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: fvg_bot_project/state
+          key: fvg-state-${{ github.run_id }}
