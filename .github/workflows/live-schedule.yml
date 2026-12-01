@@ -1,0 +1,83 @@
+name: FVG Live (за розкладом)
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"   # кожні 30 хв (:07 і :37). Для кожних 15 хв: "3,18,33,48 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fvg-live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+
+    env:
+      PYTHONUNBUFFERED: "1"
+      DB_PATH: ${{ github.workspace }}/state/fvg_bot.sqlite3
+      LOG_FILE: fvg_live.log
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Extract project archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f fvg-bot.zip || { echo "::error::Не знайдено fvg-bot.zip у корені репозиторію."; exit 1; }
+          mkdir -p /tmp/fvg-unpack
+          unzip -oq fvg-bot.zip -d /tmp/fvg-unpack
+          test -d /tmp/fvg-unpack/fvg_bot_project/fvg_bot
+          mkdir -p state
+
+      - name: Restore state (database of sent signals)
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: fvg-state-${{ github.run_id }}
+          restore-keys: |
+            fvg-state-
+
+      - name: Run FVG bot once (LIVE)
+        shell: bash
+        working-directory: /tmp/fvg-unpack/fvg_bot_project
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          python -m fvg_bot --once --live
+
+      - name: Save state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: fvg-state-${{ github.run_id }}
+
+      - name: Write summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## FVG Live"
+            echo
+            if [[ -f /tmp/fvg-unpack/fvg_bot_project/fvg_live.log ]]; then
+              echo '```text'
+              tail -n 40 /tmp/fvg-unpack/fvg_bot_project/fvg_live.log
+              echo '```'
+            else
+              echo "Журнал не створено."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
